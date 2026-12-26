@@ -10,6 +10,9 @@ jobs:
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '25'}
       - name: Build
+        env:
+          # extra clang flags needed by sqlite-jdbc's extension functions
+          CCC_OVERRIDE_OPTIONS: "# +-DSQLITE_HAVE_ISNAN +-Wno-implicit-function-declaration"
         run: |
           curl -fsSL -o slf4j.jar https://repo1.maven.org/maven2/org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar
           SLF4J=$PWD/slf4j.jar python3 build.py > log.txt 2>&1
