@@ -1,0 +1,6 @@
+::notice::DH 3.5.0-26.4.1
+::notice::sqlite-jdbc 3.53.2.1
+::notice::all 61 native methods exported
+::notice::zstd missing symbols: ['Java_dhcomgithubluben_zstd_Zstd_searchLengthMax', 'Java_dhcomgithubluben_zstd_Zstd_searchLengthMin']
+-rw-r--r-- 1 runner runner 1139416 Dec 26 17:25 dh-android-sqlite.jar
+https://github.com/hackfireoffical/dh-android-sqlite/releases/tag/build-7
