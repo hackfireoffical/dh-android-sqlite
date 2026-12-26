@@ -1,0 +1,20 @@
+name: build
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '25'}
+      - name: Build
+        run: |
+          curl -fsSL -o slf4j.jar https://repo1.maven.org/maven2/org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar
+          SLF4J=$PWD/slf4j.jar python3 build.py > log.txt 2>&1 || { cat log.txt; echo "::error::$(tail -n 25 log.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; exit 1; }
+          cat log.txt
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create build-${{ github.run_number }} dh-android-sqlite.jar --title "DH Android SQLite #${{ github.run_number }}" --notes "MC 26.4, DH 3.5.0, arm64"
