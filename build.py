@@ -3,7 +3,10 @@ import io, json, os, re, shutil, subprocess as sp, urllib.parse, urllib.request,
 MC, DH = '26.4', '3.5.0'
 UA = {'User-Agent': 'hackfireoffical/dh-android-sqlite'}
 def get(u): return urllib.request.urlopen(urllib.request.Request(u, headers=UA)).read()
-def run(*a, **k): return sp.run(a, check=True, text=True, capture_output=True, **k).stdout
+def run(*a, **k):
+    r = sp.run(a, text=True, capture_output=True, **k)
+    if r.returncode: raise SystemExit('%s failed:\n%s' % (a[0], r.stderr[-4000:]))
+    return r.stdout
 def note(m): print('::notice::' + m, flush=True)
 
 q = urllib.parse.urlencode({'loaders': '["fabric"]', 'game_versions': '["%s"]' % MC})
@@ -12,7 +15,6 @@ ver = next(v for v in vers if DH in v['version_number'])
 note('DH ' + ver['version_number'])
 jar = get(next(f for f in ver['files'] if f['primary'])['url'])
 
-shutil.rmtree('dh', ignore_errors=True)
 os.makedirs('dh')
 pom = []
 def scan(data):
@@ -25,13 +27,9 @@ def scan(data):
             open(p, 'wb').write(z.read(n))
         elif n.endswith('sqlite-jdbc/pom.properties'):
             pom.extend(re.findall(r'version=(\S+)', z.read(n).decode()))
-        if 'zstd' in n.lower() and n.endswith(('/Native.class', '/ZstdCompressCtx.class')):
-            print('zstd class', n)
-            if n.endswith('/Native.class'):
-                open('Native.class', 'wb').write(z.read(n))
-                print(run('javap', '-c', '-p', '-constants', 'Native.class'))
-        if 'zstd' in n.lower() and n.endswith('.so') and 'aarch64' in n:
-            print('zstd entry', n)
+        elif n.startswith('dhcomgithubluben/') and n.endswith('.class'):
+            os.makedirs(os.path.dirname('zs/' + n), exist_ok=True)
+            open('zs/' + n, 'wb').write(z.read(n))
 scan(jar)
 
 def natives(text): return set(re.findall(r'\bnative\b[^(;=]*?\b(\w+)\s*\(', text))
@@ -45,7 +43,7 @@ tags.sort(key=lambda t: tuple(map(int, t.split('.'))), reverse=True)
 def matches(t):
     return natives(run('git', 'show', t + ':src/main/java/org/sqlite/core/NativeDB.java')) == want
 tag = pom[0] if pom and pom[0] in tags else next(t for t in tags if matches(t))
-note('sqlite-jdbc %s (from %s)' % (tag, 'jar' if pom else 'method match'))
+note('sqlite-jdbc ' + tag)
 run('git', 'checkout', '-q', tag)
 
 os.makedirs('out', exist_ok=True)
@@ -87,8 +85,49 @@ missing = [m for m in want if 'Java_dh_1sqlite_core_NativeDB_' + m.replace('_', 
 assert not missing, 'missing symbols: %s' % missing
 note('all %d native methods exported' % len(want))
 
+os.chdir('..')
+run('git', 'clone', '-q', '--depth', '1', '--branch', 'v1.6.0-1', 'https://github.com/luben/zstd-jni', 'zj')
+os.makedirs('zout')
+srcs = []
+for f in glob.glob('zj/src/main/native/**/*.[ch]', recursive=True):
+    t = open(f, errors='surrogateescape').read()
+    t = t.replace('Java_com_github_luben', 'Java_dhcomgithubluben').replace('com/github/luben', 'dhcomgithubluben')
+    open(f, 'w', errors='surrogateescape').write(t)
+    if f.endswith('.c'): srcs.append(f)
+N = 'zj/src/main/native'
+zso = 'zout/libzstd.so'
+run(ndk + 'aarch64-linux-android26-clang', '-shared', '-fPIC', '-O3', '-DZSTD_LEGACY_SUPPORT=4', '-DZSTD_MULTITHREAD', '-DZSTD_DISABLE_ASM',
+    '-I' + N, '-I' + N + '/common', '-I' + jh + '/include', '-I' + jh + '/include/linux', *srcs, '-o', zso, '-llog', '-Wl,-z,max-page-size=16384')
+run(ndk + 'llvm-strip', zso)
+zsyms = run(ndk + 'llvm-nm', '-D', '--defined-only', zso)
+zmissing = []
+for f in glob.glob('zs/**/*.class', recursive=True):
+    cls = f[3:-6]
+    for m in natives(run('javap', '-p', f)):
+        sym = 'Java_%s_%s' % (cls.replace('_', '_1').replace('/', '_').replace('$', '_00024'), m.replace('_', '_1'))
+        if sym not in zsyms: zmissing.append(sym)
+note('zstd missing symbols: %s' % zmissing)
+
+os.makedirs('src/dhfix')
+open('src/dhfix/Fix.java', 'w').write('''package dhfix;
+import java.nio.file.*;
+public class Fix {
+    public static void preLaunch() {
+        try (var in = Fix.class.getResourceAsStream("/dhfix/libzstd.so")) {
+            Path p = Files.createTempFile("dhfix-zstd", ".so");
+            p.toFile().deleteOnExit();
+            Files.copy(in, p, StandardCopyOption.REPLACE_EXISTING);
+            System.setProperty("ZstdNativePath", p.toString());
+        } catch (Exception e) { throw new RuntimeException(e); }
+    }
+}
+''')
+run('javac', '--release', '21', '-d', 'cls', 'src/dhfix/Fix.java')
 meta = {'schemaVersion': 1, 'id': 'dh_android_sqlite', 'version': '1.0.0+dh' + DH, 'name': 'DH Android SQLite',
-        'environment': '*', 'license': 'Apache-2.0', 'depends': {'distanthorizons': '*'}}
-with zipfile.ZipFile('../dh-android-sqlite.jar', 'w', zipfile.ZIP_DEFLATED) as z:
+        'environment': '*', 'license': 'Apache-2.0', 'entrypoints': {'preLaunch': ['dhfix.Fix::preLaunch']},
+        'depends': {'distanthorizons': '*'}}
+with zipfile.ZipFile('dh-android-sqlite.jar', 'w', zipfile.ZIP_DEFLATED) as z:
     z.writestr('fabric.mod.json', json.dumps(meta))
-    z.write(so, 'dh_sqlite/native/Linux-Android/aarch64/libsqlitejdbc.so')
+    z.write('sj/' + so, 'dh_sqlite/native/Linux-Android/aarch64/libsqlitejdbc.so')
+    z.write(zso, 'dhfix/libzstd.so')
+    z.write('cls/dhfix/Fix.class', 'dhfix/Fix.class')
