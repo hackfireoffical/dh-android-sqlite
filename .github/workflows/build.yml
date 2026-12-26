@@ -17,9 +17,12 @@ jobs:
           curl -fsSL -o slf4j.jar https://repo1.maven.org/maven2/org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar
           SLF4J=$PWD/slf4j.jar python3 build.py > log.txt 2>&1
       - name: Release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create build-${{ github.run_number }} dh-android-sqlite.jar --title "DH Android SQLite #${{ github.run_number }}" --notes "MC 26.4, DH 3.5.0, arm64"
+        run: |
+          ls -l dh-android-sqlite.jar 2>&1 | tee -a log.txt
+          gh release create build-${{ github.run_number }} dh-android-sqlite.jar --title "DH Android SQLite #${{ github.run_number }}" --notes "MC 26.4, DH 3.5.0, arm64" 2>&1 | tee -a log.txt
       - name: Save log
         if: always()
         run: |
