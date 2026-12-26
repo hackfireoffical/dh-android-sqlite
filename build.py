@@ -25,15 +25,18 @@ def scan(data):
             open(p, 'wb').write(z.read(n))
         elif n.endswith('sqlite-jdbc/pom.properties'):
             pom.extend(re.findall(r'version=(\S+)', z.read(n).decode()))
-        if 'zstd' in n.lower() and n.endswith(('.so', 'pom.properties', 'version.properties')):
+        if 'zstd' in n.lower() and n.endswith(('/Native.class', '/ZstdCompressCtx.class')):
+            print('zstd class', n)
+            if n.endswith('/Native.class'):
+                open('Native.class', 'wb').write(z.read(n))
+                print(run('javap', '-c', '-p', '-constants', 'Native.class'))
+        if 'zstd' in n.lower() and n.endswith('.so') and 'aarch64' in n:
             print('zstd entry', n)
 scan(jar)
 
 def natives(text): return set(re.findall(r'\bnative\b[^(;=]*?\b(\w+)\s*\(', text))
 want = natives(run('javap', '-p', '-cp', 'dh', 'dh_sqlite.core.NativeDB'))
 assert want, 'no native methods found'
-consts = run('javap', '-c', '-p', '-constants', '-cp', 'dh', 'dh_sqlite.SQLiteJDBCLoader')
-print('\n'.join(l for l in consts.splitlines() if 'String ' in l and ('native' in l or 'sqlite' in l)))
 
 run('git', 'clone', '-q', 'https://github.com/xerial/sqlite-jdbc', 'sj')
 os.chdir('sj')
@@ -53,7 +56,7 @@ def relocate(s):
 open('out/NativeDB.h', 'w').write(relocate(open('out/org_sqlite_core_NativeDB.h').read()))
 open('out/NativeDB.c', 'w').write(relocate(open('src/main/java/org/sqlite/core/NativeDB.c').read()))
 
-amal = 'sqlite-amalgamation-' + run('sh', 'amalgamation_version.sh', tag).strip()
+amal = 'sqlite-amalgamation-%d%02d%02d00' % tuple(map(int, tag.split('.')[:3]))
 for y in ('2026', '2025', '2024'):
     try:
         zipfile.ZipFile(io.BytesIO(get('https://www.sqlite.org/%s/%s.zip' % (y, amal)))).extractall('out'); break
